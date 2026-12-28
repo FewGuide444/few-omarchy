@@ -26,6 +26,69 @@ You can also download the ZIP from [the GitHub repository](https://github.com/Fe
 For a walkthrough, read the [Omarchy guide](https://few.guide/omarchy/) or
 [Omarchy on a ThinkPad](https://few.guide/guides/omarchy-thinkpad.html).
 
+## Verify before running
+
+Download the signed v1.0.0 release into a new folder, either from
+[GitHub Releases](https://github.com/FewGuide444/few-for-omarchy/releases/tag/v1.0.0)
+or directly from [few.guide](https://few.guide/downloads/few-for-omarchy/few-for-omarchy-v1.0.0.tar.gz).
+Both places have the same files.
+
+From GitHub:
+
+```sh
+mkdir few-release && cd few-release
+for f in few-for-omarchy-v1.0.0.tar.gz SHA256SUMS SHA256SUMS.sig allowed_signers; do
+  curl -fLO "https://github.com/FewGuide444/few-for-omarchy/releases/download/v1.0.0/$f"
+done
+```
+
+From few.guide:
+
+```sh
+mkdir few-release && cd few-release
+for f in few-for-omarchy-v1.0.0.tar.gz SHA256SUMS SHA256SUMS.sig allowed_signers; do
+  curl -fLO "https://few.guide/downloads/few-for-omarchy/$f"
+done
+```
+
+Check the fingerprint of the signing key:
+
+```sh
+cut -d ' ' -f 2- allowed_signers > few-signing-check.pub
+ssh-keygen -lf few-signing-check.pub
+rm few-signing-check.pub
+```
+
+The fingerprint should be `SHA256:2VkWBTP801xUUFyerjMDNj1uD8iyWInAcdnWYHyyhOg`.
+You can also compare `allowed_signers` between GitHub and few.guide.
+The public key is in this repository as [SIGNING.pub](SIGNING.pub) and
+[allowed_signers](allowed_signers).
+
+Then verify the signature and the download:
+
+```sh
+ssh-keygen -Y verify -f allowed_signers -I few@mail.grokbot.com -n file -s SHA256SUMS.sig < SHA256SUMS
+sha256sum -c SHA256SUMS
+```
+
+The first command should print `Good "file" signature for few@mail.grokbot.com`,
+and the second should print `few-for-omarchy-v1.0.0.tar.gz: OK`. If either check
+fails, stop and download the files again.
+
+Unpack the release and read the installer before you run it:
+
+```sh
+tar -xzf few-for-omarchy-v1.0.0.tar.gz
+cd few-for-omarchy-1.0.0
+less install.sh
+```
+
+Read the files in `modules/` too, since the installer runs them. Don't pipe a
+download straight into a shell with `curl | bash`.
+
+`few-sandbox` keeps apps and AI tools that you start with it away from wallet
+folders on your desktop. For long-term savings, keep your keys on an offline signer.
+
 ## Check it in 5 minutes
 
 1. Read `install.sh`. It is short and only calls the files in `modules/`.

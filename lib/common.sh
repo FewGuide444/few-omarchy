@@ -3,7 +3,7 @@
 # Shared helpers for Few for Omarchy. Sourced by install.sh and the modules.
 # Nothing in this file talks to the network.
 
-FEW_VERSION="1.1.0-staging"
+FEW_VERSION="1.0.0"
 
 # Where our own files go. ~/.local/bin is already on PATH in Omarchy
 # (see default/bash/envs in the Omarchy source).

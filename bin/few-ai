@@ -20,7 +20,7 @@
 
 set -euo pipefail
 
-VERSION="1.1.0-staging"
+VERSION="1.0.0"
 
 LIBRARY="${XDG_DATA_HOME:-$HOME/.local/share}/few-library"
 MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/few-models"
