@@ -1,10 +1,10 @@
-# Few for Omarchy
+# Few Omarchy
 
 <p align="center">
-  <a href="https://few.guide"><img src="docs/few-banner.png" alt="Few: few-for-omarchy, private Bitcoin and local AI pack for Omarchy Linux" width="100%"></a>
+  <a href="https://few.guide"><img src="docs/few-banner.png" alt="Few: Few Omarchy, private Bitcoin and local AI pack for Omarchy Linux" width="100%"></a>
 </p>
 
-Repository: [https://github.com/FewGuide444/few-for-omarchy](https://github.com/FewGuide444/few-for-omarchy)
+Repository: [https://github.com/FewGuide444/few-omarchy](https://github.com/FewGuide444/few-omarchy)
 
 A free, open-source setup for Omarchy that installs Sparrow Wallet and a Nostr
 reader, turns on encrypted DNS, and puts a fence around your keys so AI agents
@@ -17,11 +17,11 @@ server run by Few. Nobody, including Few, sees your setup.
 ## Download
 
 ```sh
-git clone https://github.com/FewGuide444/few-for-omarchy.git
-cd few-for-omarchy
+git clone https://github.com/FewGuide444/few-omarchy.git
+cd few-omarchy
 ```
 
-You can also download the ZIP from [the GitHub repository](https://github.com/FewGuide444/few-for-omarchy).
+You can also download the ZIP from [the GitHub repository](https://github.com/FewGuide444/few-omarchy).
 
 For a walkthrough, read the [Omarchy guide](https://few.guide/omarchy/) or
 [Omarchy on a ThinkPad](https://few.guide/guides/omarchy-thinkpad.html).
@@ -29,7 +29,7 @@ For a walkthrough, read the [Omarchy guide](https://few.guide/omarchy/) or
 ## Verify before running
 
 Download the signed v1.0.0 release into a new folder, either from
-[GitHub Releases](https://github.com/FewGuide444/few-for-omarchy/releases/tag/v1.0.0)
+[GitHub Releases](https://github.com/FewGuide444/few-omarchy/releases/tag/v1.0.0)
 or directly from [few.guide](https://few.guide/downloads/few-for-omarchy/few-for-omarchy-v1.0.0.tar.gz).
 Both places have the same files.
 
@@ -38,7 +38,7 @@ From GitHub:
 ```sh
 mkdir few-release && cd few-release
 for f in few-for-omarchy-v1.0.0.tar.gz SHA256SUMS SHA256SUMS.sig allowed_signers; do
-  curl -fLO "https://github.com/FewGuide444/few-for-omarchy/releases/download/v1.0.0/$f"
+  curl -fLO "https://github.com/FewGuide444/few-omarchy/releases/download/v1.0.0/$f"
 done
 ```
 
