@@ -1,0 +1,138 @@
+#!/bin/bash
+# few-ai: run a local AI model inside the AI Agent Safety Fence.
+#
+# Part of Few for Omarchy. Starts llama-cli or llama-server from llama.cpp
+# through few-sandbox, so the model and anything it runs cannot read
+# ~/.sparrow, ~/.gnupg, ~/.ssh, wallet folders or the Fedi profile.
+#
+# The offline Few library (~/.local/share/few-library) is mounted read-only
+# inside the fence, so the model can use the guides without changing them.
+#
+# Usage:
+#   few-ai                       chat with the model in ~/.local/share/few-models
+#   few-ai -m model.gguf         chat with a model file you name
+#   few-ai --server              start llama-server on 127.0.0.1:8080 only
+#   few-ai --check               show what the model can and cannot see
+#   few-ai -- ...                pass every later argument to llama.cpp
+#
+# few-ai never opens wallet files, seeds, passphrases, xpubs or PSBTs.
+# It makes no network calls of its own.
+
+set -euo pipefail
+
+VERSION="1.1.0-staging"
+
+LIBRARY="${XDG_DATA_HOME:-$HOME/.local/share}/few-library"
+MODELS="${XDG_DATA_HOME:-$HOME/.local/share}/few-models"
+
+die() { printf 'few-ai: %s\n' "$*" >&2; exit 1; }
+
+usage() { sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; }
+
+find_sandbox() {
+  local here
+  if command -v few-sandbox >/dev/null 2>&1; then
+    command -v few-sandbox
+  elif [[ -x $HOME/.local/bin/few-sandbox ]]; then
+    echo "$HOME/.local/bin/few-sandbox"
+  else
+    here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+    [[ -x $here/few-sandbox ]] && echo "$here/few-sandbox"
+  fi
+}
+
+find_tool() {
+  local t
+  for t in "$@"; do
+    if command -v "$t" >/dev/null 2>&1; then command -v "$t"; return 0; fi
+  done
+  return 1
+}
+
+# Pick a model: -m on the command line wins, then FEW_MODEL, then the only
+# .gguf file in the models folder.
+find_model() {
+  local files=()
+  if [[ -n ${FEW_MODEL:-} ]]; then echo "$FEW_MODEL"; return 0; fi
+  [[ -d $MODELS ]] || return 1
+  mapfile -t files < <(find "$MODELS" -maxdepth 1 -type f -name '*.gguf' | sort)
+  (( ${#files[@]} == 1 )) || return 1
+  echo "${files[0]}"
+}
+
+SANDBOX=$(find_sandbox || true)
+[[ -n $SANDBOX ]] || die "few-sandbox is not installed. Run: ./install.sh --module fence"
+command -v bwrap >/dev/null 2>&1 || die "bubblewrap (bwrap) is not installed. Run: ./install.sh --module fence"
+
+MODE=cli
+case "${1:-}" in
+  -h|--help) usage; exit 0 ;;
+  --version) echo "few-ai $VERSION"; exit 0 ;;
+  --server) MODE=server; shift ;;
+  --check) MODE=check; shift ;;
+esac
+
+if [[ $MODE == check ]]; then
+  echo "few-ai runs the model inside few-sandbox."
+  "$SANDBOX" --list
+  echo
+  if [[ -d $LIBRARY ]]; then
+    if "$SANDBOX" /bin/ls "$LIBRARY" >/dev/null 2>&1; then
+      echo "Few library: $LIBRARY is readable inside the fence."
+    else
+      echo "Few library: $LIBRARY is not readable inside the fence."
+    fi
+    if "$SANDBOX" /usr/bin/touch "$LIBRARY/.few-ai-write-test-$$" 2>/dev/null; then
+      echo "Few library: writable inside the fence (should be read-only)."
+      rm -f -- "$LIBRARY/.few-ai-write-test-$$"
+    else
+      echo "Few library: read-only inside the fence."
+    fi
+  else
+    echo "Few library: not downloaded yet. Run few-sync-docs."
+  fi
+  if [[ -e $HOME/.sparrow ]]; then
+    if "$SANDBOX" /usr/bin/test -r "$HOME/.sparrow" 2>/dev/null && "$SANDBOX" /bin/ls "$HOME/.sparrow" >/dev/null 2>&1; then
+      # shellcheck disable=SC2088 # the tilde is shown as text
+      echo "~/.sparrow: visible inside the fence. The fence is not working."
+      exit 1
+    fi
+    # shellcheck disable=SC2088 # the tilde is shown as text
+    echo "~/.sparrow: hidden inside the fence."
+  else
+    # shellcheck disable=SC2088 # the tilde is shown as text
+    echo "~/.sparrow: does not exist on this computer. few-sandbox --check tests the fence."
+  fi
+  exit 0
+fi
+
+if [[ $MODE == server ]]; then
+  TOOL=$(find_tool llama-server) || die "llama-server not found. Install llama.cpp first (omarchy pkg add llama-cpp)."
+else
+  TOOL=$(find_tool llama-cli llama) || die "llama-cli not found. Install llama.cpp first (omarchy pkg add llama-cpp)."
+fi
+
+ARGS=("$@")
+if [[ ${1:-} == -- ]]; then ARGS=("${@:2}"); fi
+
+has_model=0
+for a in "${ARGS[@]:-}"; do
+  case "$a" in -m|--model|-hf|--hf-repo|-mu|--model-url) has_model=1 ;; esac
+done
+if (( ! has_model )); then
+  if model=$(find_model); then
+    ARGS=(-m "$model" "${ARGS[@]}")
+  else
+    die "No model chosen. Put one .gguf file in $MODELS, set FEW_MODEL, or pass -m model.gguf."
+  fi
+fi
+
+if [[ $MODE == server ]]; then
+  # Listen on this computer only.
+  ARGS=(--host 127.0.0.1 "${ARGS[@]}")
+fi
+
+# Work from the library when it exists, so relative paths point at the guides.
+if [[ -d $LIBRARY ]]; then cd -- "$LIBRARY"; fi
+
+exec "$SANDBOX" "$TOOL" "${ARGS[@]}"

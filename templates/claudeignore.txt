@@ -1,0 +1,18 @@
+# Ignore files for AI coding tools
+# Part of Few for Omarchy.
+# Added to a project folder, or used as described in README.txt.
+
+.sparrow/
+.bitcoin/
+.electrum/
+.lnd/
+.lightning/
+.ssh/
+.gnupg/
+.password-store/
+*seed*
+*mnemonic*
+*.nsec
+*xprv*
+*.psbt
+*.kdbx

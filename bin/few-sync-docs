@@ -1,0 +1,100 @@
+#!/bin/bash
+# few-sync-docs: keep an offline copy of the 3 core few.guide guides.
+#
+# Part of Few for Omarchy. Saves the plain Markdown version of each guide
+# into ~/.local/share/few-library, so a local model can use them offline.
+#
+# Usage:
+#   few-sync-docs                 download the guides from https://few.guide
+#   few-sync-docs --from <dir>    copy Markdown files from a folder on this computer
+#   few-sync-docs --list          list what is in the library
+#   few-sync-docs --dry-run       show what would be downloaded
+#
+# The only network calls are downloads from few.guide. Nothing about you or
+# your computer is sent. This script never looks at wallet files.
+
+set -euo pipefail
+
+VERSION="1.1.0-staging"
+LIBRARY="${XDG_DATA_HOME:-$HOME/.local/share}/few-library"
+BASE="https://few.guide"
+
+# The 3 core few.guide guides this pack depends on (checked 2026-12-25).
+PAGES=(
+  guides/seedsigner-sparrow.md
+  guides/fedi-wallet.md
+  guides/private-ai-at-home.md
+)
+
+die() { printf 'few-sync-docs: %s\n' "$*" >&2; exit 1; }
+usage() { sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//'; }
+
+list_library() {
+  if [[ ! -d $LIBRARY ]]; then echo "The library is empty. Run few-sync-docs."; return 0; fi
+  echo "Few library: $LIBRARY"
+  find "$LIBRARY" -type f | sort | sed "s|^$LIBRARY/|  |"
+}
+
+FROM=""
+DRY=0
+while (( $# )); do
+  case "$1" in
+    --from) shift; FROM=${1:-}; [[ -n $FROM && -d $FROM ]] || die "--from needs a folder that exists" ;;
+    --dry-run|-n) DRY=1 ;;
+    --list) list_library; exit 0 ;;
+    -h|--help) usage; exit 0 ;;
+    --version) echo "few-sync-docs $VERSION"; exit 0 ;;
+    *) usage; die "Unknown option: $1" ;;
+  esac
+  shift
+done
+
+if [[ -n $FROM ]]; then
+  (( DRY )) && { echo "Would copy Markdown files from $FROM to $LIBRARY"; exit 0; }
+  mkdir -p "$LIBRARY"
+  count=0
+  while IFS= read -r -d '' f; do
+    rel=${f#"$FROM"/}
+    mkdir -p "$LIBRARY/$(dirname -- "$rel")"
+    cp -- "$f" "$LIBRARY/$rel"
+    count=$((count + 1))
+  done < <(find "$FROM" -type f \( -name '*.md' -o -name '*.txt' \) -print0)
+  echo "Copied $count files into $LIBRARY"
+  exit 0
+fi
+
+if (( DRY )); then
+  echo "Would download ${#PAGES[@]} files from $BASE into $LIBRARY:"
+  for p in "${PAGES[@]}"; do echo "  $BASE/$p"; done
+  exit 0
+fi
+
+command -v curl >/dev/null 2>&1 || die "curl is not installed"
+mkdir -p "$LIBRARY"
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/few-sync-docs.XXXXXXXX")
+trap 'rm -rf -- "$tmp"' EXIT
+
+got=0
+missed=()
+for p in "${PAGES[@]}"; do
+  dest="$tmp/$(basename -- "$p")"
+  case "$p" in
+    answers/*) mkdir -p "$tmp/answers"; dest="$tmp/answers/$(basename -- "$p")" ;;
+  esac
+  if curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --retry 2 \
+      --output "$dest" "$BASE/$p" && [[ -s $dest ]] && ! head -c 200 "$dest" | grep -qi '<html'; then
+    target="$LIBRARY/${dest#"$tmp"/}"
+    mkdir -p "$(dirname -- "$target")"
+    mv -- "$dest" "$target"
+    got=$((got + 1))
+  else
+    missed+=("$p")
+  fi
+done
+
+printf 'Saved %s of %s files to %s\n' "$got" "${#PAGES[@]}" "$LIBRARY"
+if (( ${#missed[@]} )); then
+  printf 'Not saved (download failed or page moved):\n'
+  printf '  %s\n' "${missed[@]}"
+fi
+printf 'Source: %s. Each file keeps the date and sources of the guide on the site.\n' "$BASE"

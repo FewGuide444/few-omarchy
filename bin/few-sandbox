@@ -1,0 +1,214 @@
+#!/bin/bash
+# few-sandbox: start a program with your key and wallet folders hidden.
+#
+# Part of Few for Omarchy. Uses bubblewrap (bwrap), which asks the Linux
+# kernel to give the program its own view of the file system. Inside that
+# view, each sensitive folder is replaced by an empty, locked folder, and
+# the login keyring, GPG agent and SSH agent sockets are covered too.
+#
+# Usage:
+#   few-sandbox claude            start an AI agent inside the fence
+#   few-sandbox -- <cmd> [args]   same, when the command starts with a dash
+#   few-sandbox --list            show which folders and sockets get hidden
+#   few-sandbox --check           test that the fence hides a marker file
+#
+# Runs fully locally. No network calls are made by this script.
+
+set -euo pipefail
+
+VERSION="1.1.0-staging"
+
+# Folders under $HOME that get hidden. Keep in sync with lib/common.sh.
+SENSITIVE_DIRS=(
+  .sparrow
+  .config/Sparrow
+  .bitcoin
+  .electrum
+  .lnd
+  .lightning
+  .specter
+  .walletwasabi
+  .electrs
+  .ssh
+  .gnupg
+  .password-store
+  .local/share/keyrings
+  .local/share/feather-desktop
+  .config/feather-desktop
+  .local/share/few-fedi-pwa
+)
+
+RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+usage() {
+  sed -n '2,15p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+die() { printf 'few-sandbox: %s\n' "$*" >&2; exit 1; }
+
+# Collect runtime sockets that give access to keys without reading the files:
+# the login keyring, the GPG agent and any SSH agent.
+runtime_sockets() {
+  local p dbus_path=""
+  for p in "$RUNTIME_DIR/keyring" "$RUNTIME_DIR/gnupg" "$RUNTIME_DIR/bus" "$RUNTIME_DIR/ssh-agent.socket"; do
+    [[ -e $p ]] && printf '%s\n' "$p"
+  done
+  # The session bus lets a program ask the login keyring for saved secrets,
+  # so its socket is covered too, wherever the address points.
+  if [[ ${DBUS_SESSION_BUS_ADDRESS:-} == unix:path=* ]]; then
+    dbus_path=${DBUS_SESSION_BUS_ADDRESS#unix:path=}
+    dbus_path=${dbus_path%%,*}
+    [[ -S $dbus_path ]] && printf '%s\n' "$dbus_path"
+  fi
+  if [[ -n ${SSH_AUTH_SOCK:-} && -S $SSH_AUTH_SOCK ]]; then
+    printf '%s\n' "$SSH_AUTH_SOCK"
+  fi
+  return 0
+}
+
+# If a sensitive folder is a symlink, hide the real folder it points to instead.
+hidden_paths() {
+  local d p real
+  for d in "${SENSITIVE_DIRS[@]}"; do
+    p="$HOME/$d"
+    [[ -e $p || -L $p ]] || continue
+    if [[ -L $p ]]; then
+      # bwrap cannot mount on a symlink, so hide the folder it points to.
+      real=$(realpath -m "$p")
+      if [[ -e $real ]]; then
+        printf '%s\n' "$real"
+      fi
+    else
+      printf '%s\n' "$p"
+    fi
+  done
+  runtime_sockets
+}
+
+build_args() {
+  BWRAP_ARGS=(
+    --die-with-parent
+    --new-session
+    --unshare-pid
+    --unshare-ipc
+    --unshare-uts
+    --unshare-cgroup-try
+    --bind / /
+    --dev /dev
+    --proc /proc
+  )
+  # The login keyring, GPG agent and SSH agent must not be reachable.
+  BWRAP_ARGS+=(--unsetenv SSH_AUTH_SOCK --unsetenv GPG_AGENT_INFO
+    --setenv DBUS_SESSION_BUS_ADDRESS "unix:path=/nonexistent/few-sandbox-no-session-bus")
+
+  local p
+  while IFS= read -r p; do
+    [[ -n $p ]] || continue
+    if [[ -d $p && ! -L $p ]]; then
+      # Empty folder the program cannot read, list or write into.
+      BWRAP_ARGS+=(--perms 000 --tmpfs "$p")
+    else
+      # A socket, file or symlink: cover it with an empty locked file.
+      BWRAP_ARGS+=(--perms 000 --ro-bind-data 0 "$p")
+    fi
+    HIDDEN+=("$p")
+  done < <(hidden_paths | awk '!seen[$0]++')
+  BWRAP_ARGS+=(--tmpfs /tmp --tmpfs /var/tmp)
+  # The offline Few library can be read inside the fence, but not changed.
+  local library="${XDG_DATA_HOME:-$HOME/.local/share}/few-library"
+  if [[ -d $library && ! -L $library ]]; then
+    BWRAP_ARGS+=(--ro-bind "$library" "$library")
+  fi
+}
+
+list_hidden() {
+  local p
+  HIDDEN=()
+  build_args
+  if (( ${#HIDDEN[@]} == 0 )); then
+    echo "No sensitive folders or sockets found to hide."
+    return 0
+  fi
+  echo "few-sandbox hides these paths from the program it starts:"
+  for p in "${HIDDEN[@]}"; do echo "  $p"; done
+  echo "  /tmp and /var/tmp (replaced by an empty folder for the program)"
+}
+
+# Start a command inside the fence. Used by --check and normal runs.
+run_inside() {
+  HIDDEN=()
+  build_args
+  exec bwrap "${BWRAP_ARGS[@]}" -- "$@"
+}
+
+make_check_err() { mktemp "${TMPDIR:-/tmp}/few-sandbox-check.XXXXXXXX"; }
+
+self_check() {
+  command -v bwrap >/dev/null 2>&1 || die "bubblewrap (bwrap) is not installed"
+  local test_dir="$HOME/.sparrow" created_dir=0 marker rc=0 out
+  local marker_name=".few-sandbox-check-$$"
+
+  if [[ ! -d $test_dir ]]; then
+    mkdir -m 700 "$test_dir"
+    created_dir=1
+  fi
+  marker="$test_dir/$marker_name"
+  # The marker is an empty file with a random name. Nothing is read from the folder.
+  ( umask 077; : > "$marker" )
+
+  cleanup_check() {
+    rm -f -- "$marker"
+    if (( created_dir )); then rmdir -- "$test_dir" 2>/dev/null || true; fi
+  }
+
+  # 1. Outside the fence the marker must be visible, otherwise the test proves nothing.
+  if [[ ! -e $marker ]]; then
+    cleanup_check; die "could not create a test marker in $test_dir"
+  fi
+
+  # 2. Inside the fence the marker must not be visible.
+  HIDDEN=()
+  build_args
+  err=$(make_check_err)
+  if bwrap "${BWRAP_ARGS[@]}" -- /usr/bin/test -e "$marker" 2>"$err"; then
+    out=VISIBLE
+  else
+    out=HIDDEN
+  fi
+  if grep -q '^bwrap:' "$err"; then rc=1; out=$(cat "$err"); fi
+  rm -f -- "$err"
+
+  # 3. Inside the fence a write into the folder must fail and never reach the real folder.
+  local wrote="no"
+  if bwrap "${BWRAP_ARGS[@]}" -- /usr/bin/touch "$test_dir/.few-sandbox-write-$$" 2>/dev/null; then
+    wrote="yes"
+  fi
+  local leaked="no"
+  [[ -e $test_dir/.few-sandbox-write-$$ ]] && leaked="yes"
+  rm -f -- "$test_dir/.few-sandbox-write-$$"
+  cleanup_check
+
+  if (( rc != 0 )); then
+    printf 'few-sandbox: the fence did not start: %s\n' "$out" >&2
+    return 1
+  fi
+  if [[ $out == HIDDEN && $leaked == no ]]; then
+    echo "few-sandbox: working. A test file in ~/.sparrow was hidden from programs inside the fence."
+    [[ $wrote == yes ]] && echo "few-sandbox: a write inside the fence was accepted, but it did not reach the real folder."
+    return 0
+  fi
+  printf 'few-sandbox: NOT working. Test file visible: %s. Write reached the real folder: %s\n' "$out" "$leaked" >&2
+  return 1
+}
+
+case "${1:-}" in
+  ""|-h|--help) usage; exit 0 ;;
+  --version) echo "few-sandbox $VERSION"; exit 0 ;;
+  --list) list_hidden; exit 0 ;;
+  --check) self_check; exit $? ;;
+  --) shift ;;
+esac
+
+(( $# )) || { usage; exit 1; }
+command -v bwrap >/dev/null 2>&1 || die "bubblewrap (bwrap) is not installed. Run the fence module first."
+run_inside "$@"
